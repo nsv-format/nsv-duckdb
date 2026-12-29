@@ -8,9 +8,7 @@
 #include "duckdb/common/types/vector.hpp"
 #include "duckdb/common/vector_operations/vector_operations.hpp"
 #include "duckdb/function/copy_function.hpp"
-#include "duckdb/function/replacement_scan.hpp"
 #include "duckdb/function/table_function.hpp"
-#include "duckdb/main/config.hpp"
 #include "duckdb/parser/expression/constant_expression.hpp"
 #include "duckdb/parser/expression/function_expression.hpp"
 #include "duckdb/parser/parsed_data/create_copy_function_info.hpp"
@@ -461,22 +459,17 @@ static void NSVScan(ClientContext &ctx, TableFunctionInput &input,
 static unique_ptr<TableRef>
 ReadNSVReplacement(ClientContext &ctx, ReplacementScanInput &input,
                    optional_ptr<ReplacementScanData>) {
-  auto table_name = ReplacementScan::GetFullPath(input);
-  if (!ReplacementScan::CanReplace(table_name, {"nsv"})) {
+  auto path = ReplacementScan::GetFullPath(input);
+  if (!StringUtil::EndsWith(StringUtil::Lower(path), ".nsv")) {
     return nullptr;
   }
-  auto table_function = make_uniq<TableFunctionRef>();
-  vector<unique_ptr<ParsedExpression>> children;
-  children.push_back(ConstantExpression::String(table_name));
-  table_function->function =
-      make_uniq<FunctionExpression>("read_nsv", std::move(children));
+  vector<unique_ptr<ParsedExpression>> args;
+  args.push_back(ConstantExpression::String(path));
 
-  if (!FileSystem::HasGlob(table_name)) {
-    auto &fs = FileSystem::GetFileSystem(ctx);
-    table_function->alias = Identifier(fs.ExtractBaseName(table_name));
-  }
-
-  return std::move(table_function);
+  auto ref = make_uniq<TableFunctionRef>();
+  ref->function = make_uniq<FunctionExpression>("read_nsv", std::move(args));
+  ref->alias = Identifier(FileSystem::GetFileSystem(ctx).ExtractBaseName(path));
+  return std::move(ref);
 }
 
 // ── write_nsv (COPY TO) ────────────────────────────────────────────
