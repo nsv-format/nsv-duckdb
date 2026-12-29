@@ -8,9 +8,14 @@
 #include "duckdb/common/types/vector.hpp"
 #include "duckdb/common/vector_operations/vector_operations.hpp"
 #include "duckdb/function/copy_function.hpp"
+#include "duckdb/function/replacement_scan.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/main/config.hpp"
+#include "duckdb/parser/expression/constant_expression.hpp"
+#include "duckdb/parser/expression/function_expression.hpp"
 #include "duckdb/parser/parsed_data/create_copy_function_info.hpp"
 #include "duckdb/parser/parsed_data/create_table_function_info.hpp"
+#include "duckdb/parser/tableref/table_function_ref.hpp"
 
 #include "duckdb/parallel/task_scheduler.hpp"
 
@@ -451,6 +456,29 @@ static void NSVScan(ClientContext &ctx, TableFunctionInput &input,
   }
 }
 
+// ── FROM 'file.nsv' ────────────────────────────────────────────────
+
+static unique_ptr<TableRef>
+ReadNSVReplacement(ClientContext &ctx, ReplacementScanInput &input,
+                   optional_ptr<ReplacementScanData>) {
+  auto table_name = ReplacementScan::GetFullPath(input);
+  if (!ReplacementScan::CanReplace(table_name, {"nsv"})) {
+    return nullptr;
+  }
+  auto table_function = make_uniq<TableFunctionRef>();
+  vector<unique_ptr<ParsedExpression>> children;
+  children.push_back(ConstantExpression::String(table_name));
+  table_function->function =
+      make_uniq<FunctionExpression>("read_nsv", std::move(children));
+
+  if (!FileSystem::HasGlob(table_name)) {
+    auto &fs = FileSystem::GetFileSystem(ctx);
+    table_function->alias = Identifier(fs.ExtractBaseName(table_name));
+  }
+
+  return std::move(table_function);
+}
+
 // ── write_nsv (COPY TO) ────────────────────────────────────────────
 
 struct NSVWriteBindData : public TableFunctionData {
@@ -599,6 +627,10 @@ static void LoadInternal(ExtensionLoader &loader) {
   });
   read_nsv.projection_pushdown = true;
   loader.RegisterFunction(read_nsv);
+
+  // FROM 'file.nsv'
+  DBConfig::GetConfig(loader.GetDatabaseInstance())
+      .replacement_scans.emplace_back(ReadNSVReplacement);
 
   // COPY TO ... (FORMAT nsv)
   CopyFunction nsv_copy("nsv");
