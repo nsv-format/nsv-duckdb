@@ -356,3 +356,38 @@ SELECT column0, column1 FROM read_nsv('__TEST_DIR__/noheader.nsv', header=false)
 ----
 10	20
 30	40
+
+# ── Replacement scan ────────────────────────────────────────────────
+
+query ITRI
+SELECT * FROM '__TEST_DIR__/types.nsv';
+----
+Alice	30	50000.5	true
+Bob	25	75000.25	false
+
+# Table alias is the base name of the file
+query TI
+SELECT types.name, types.age FROM '__TEST_DIR__/types.nsv' ORDER BY types.age;
+----
+Bob	25
+Alice	30
+
+# An explicit alias takes precedence
+query T
+SELECT t.name FROM '__TEST_DIR__/types.nsv' t WHERE t.active;
+----
+Alice
+
+statement error
+SELECT types.name FROM '__TEST_DIR__/types.nsv' t;
+----
+Referenced table "types" not found
+
+# Compressed files are not claimed, read_nsv does not decompress
+statement ok
+COPY (SELECT 1) TO '__TEST_DIR__/types.nsv.gz' (FORMAT CSV, COMPRESSION gzip);
+
+statement error
+SELECT * FROM '__TEST_DIR__/types.nsv.gz';
+----
+No extension found that is capable of reading the file

@@ -9,8 +9,11 @@
 #include "duckdb/common/vector_operations/vector_operations.hpp"
 #include "duckdb/function/copy_function.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/parser/expression/constant_expression.hpp"
+#include "duckdb/parser/expression/function_expression.hpp"
 #include "duckdb/parser/parsed_data/create_copy_function_info.hpp"
 #include "duckdb/parser/parsed_data/create_table_function_info.hpp"
+#include "duckdb/parser/tableref/table_function_ref.hpp"
 
 #include "duckdb/parallel/task_scheduler.hpp"
 
@@ -451,6 +454,24 @@ static void NSVScan(ClientContext &ctx, TableFunctionInput &input,
   }
 }
 
+// ── FROM 'file.nsv' ────────────────────────────────────────────────
+
+static unique_ptr<TableRef>
+ReadNSVReplacement(ClientContext &ctx, ReplacementScanInput &input,
+                   optional_ptr<ReplacementScanData>) {
+  auto path = ReplacementScan::GetFullPath(input);
+  if (!StringUtil::EndsWith(StringUtil::Lower(path), ".nsv")) {
+    return nullptr;
+  }
+  vector<unique_ptr<ParsedExpression>> args;
+  args.push_back(ConstantExpression::String(path));
+
+  auto ref = make_uniq<TableFunctionRef>();
+  ref->function = make_uniq<FunctionExpression>("read_nsv", std::move(args));
+  ref->alias = Identifier(FileSystem::GetFileSystem(ctx).ExtractBaseName(path));
+  return std::move(ref);
+}
+
 // ── write_nsv (COPY TO) ────────────────────────────────────────────
 
 struct NSVWriteBindData : public TableFunctionData {
@@ -599,6 +620,10 @@ static void LoadInternal(ExtensionLoader &loader) {
   });
   read_nsv.projection_pushdown = true;
   loader.RegisterFunction(read_nsv);
+
+  // FROM 'file.nsv'
+  DBConfig::GetConfig(loader.GetDatabaseInstance())
+      .replacement_scans.emplace_back(ReadNSVReplacement);
 
   // COPY TO ... (FORMAT nsv)
   CopyFunction nsv_copy("nsv");
